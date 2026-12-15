@@ -1,10 +1,10 @@
 {
   "id": "xvideos",
   "name": "XVideos",
-  "version": "1.8.0",
-  "apiVersion": 8,
+  "version": "1.6.1",
+  "apiVersion": 6,
   "entry": "plugin.js",
-  "description": "Videos adultos de xvideos.com. Pantalla tipo móvil (Inicio, Categorías, Historial, Cuenta), ficha enriquecida y catálogo. Solo +18.",
+  "description": "Videos adultos de xvideos.com. Extenso catalogo y busquedas. Solo +18.",
   "author": "Hotaru Yume",
   "creator": "hotaruyume",
   "homepage": "https://www.xvideos.com/",
@@ -32,25 +32,12 @@
   "categories": [
     "adult"
   ],
-  "enhancements": {
-    "14": {
-      "capabilities": ["screen"],
-      "screen": {
-        "label": "Explorar",
-        "labelEn": "Browse",
-        "icon": "grid",
-        "menuOpens": "screen",
-        "opensFrom": ["menu", "settings"],
-        "adult": true
-      }
-    }
-  },
   "settings": [
     {
       "key": "account",
       "label": "Cuenta (opcional)",
       "type": "section",
-      "hint": "Para ver favoritos y playlists en el Inicio y en la pantalla Explorar"
+      "hint": "Para ver favoritos y playlists en el Inicio"
     },
     {
       "key": "email",
@@ -91,9 +78,18 @@
       "type": "select",
       "default": "hls",
       "options": [
-        { "value": "high", "label": "Alta (MP4 / HLS)" },
-        { "value": "low", "label": "Baja (ahorro de datos)" },
-        { "value": "hls", "label": "Solo HLS" }
+        {
+          "value": "high",
+          "label": "Alta (MP4 / HLS)"
+        },
+        {
+          "value": "low",
+          "label": "Baja (ahorro de datos)"
+        },
+        {
+          "value": "hls",
+          "label": "Solo HLS"
+        }
       ]
     },
     {
@@ -102,11 +98,26 @@
       "type": "select",
       "default": "relevance",
       "options": [
-        { "value": "relevance", "label": "Relevancia" },
-        { "value": "uploaddate", "label": "Más recientes" },
-        { "value": "rating", "label": "Mejor valorados" },
-        { "value": "views", "label": "Más vistos" },
-        { "value": "length", "label": "Más largos" }
+        {
+          "value": "relevance",
+          "label": "Relevancia"
+        },
+        {
+          "value": "uploaddate",
+          "label": "Más recientes"
+        },
+        {
+          "value": "rating",
+          "label": "Mejor valorados"
+        },
+        {
+          "value": "views",
+          "label": "Más vistos"
+        },
+        {
+          "value": "length",
+          "label": "Más largos"
+        }
       ]
     },
     {
@@ -115,12 +126,30 @@
       "type": "select",
       "default": "allduration",
       "options": [
-        { "value": "allduration", "label": "Cualquiera" },
-        { "value": "1-3min", "label": "1–3 min" },
-        { "value": "3-10min", "label": "3–10 min" },
-        { "value": "10min_more", "label": "Más de 10 min" },
-        { "value": "10-20min", "label": "10–20 min" },
-        { "value": "20min_more", "label": "Más de 20 min" }
+        {
+          "value": "allduration",
+          "label": "Cualquiera"
+        },
+        {
+          "value": "1-3min",
+          "label": "1–3 min"
+        },
+        {
+          "value": "3-10min",
+          "label": "3–10 min"
+        },
+        {
+          "value": "10min_more",
+          "label": "Más de 10 min"
+        },
+        {
+          "value": "10-20min",
+          "label": "10–20 min"
+        },
+        {
+          "value": "20min_more",
+          "label": "Más de 20 min"
+        }
       ]
     },
     {
