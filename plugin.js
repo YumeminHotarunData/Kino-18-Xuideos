@@ -1,5 +1,6 @@
-// Kino plugin: XVideos — v1.5.0
-// Home reordenado, filas hasta 60, browse 100, títulos limpios, thumbs 16:9.
+// Kino plugin: XVideos — v1.7.0
+// Mejoras visuales ficha: badges, details(), overview/tags, thumbs 16:9.
+// Home reordenado, filas hasta 60, browse 100, títulos limpios.
 // Cuenta opcional para favoritos / playlists.
 
 const BASE = "https://www.xvideos.com";
@@ -75,10 +76,26 @@ function parseDuration(text) {
   const t = String(text || "").toLowerCase();
   const h = /(\d+)\s*h/.exec(t);
   const m = /(\d+)\s*min/.exec(t);
+  const colon = /(\d+):(\d{1,2})(?::(\d{1,2}))?/.exec(t);
   let minutes = 0;
   if (h) minutes += parseInt(h[1], 10) * 60;
   if (m) minutes += parseInt(m[1], 10);
+  if (!minutes && colon) {
+    if (colon[3] !== undefined) {
+      minutes = parseInt(colon[1], 10) * 60 + parseInt(colon[2], 10);
+    } else {
+      minutes = parseInt(colon[1], 10);
+    }
+  }
   return minutes > 0 ? minutes : undefined;
+}
+
+function formatViews(n) {
+  if (n == null || isNaN(n)) return undefined;
+  const v = Number(n);
+  if (v >= 1e6) return (v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M";
+  if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e4 ? 0 : 1).replace(/\.0$/, "") + "K";
+  return String(Math.round(v));
 }
 
 function preferredQuality() {
@@ -105,10 +122,20 @@ function extractId(ref) {
   return s.split(/[|/]/)[0].replace(/[^a-zA-Z0-9._-]/g, "");
 }
 
+/**
+ * Ítem enriquecido para listas y ficha:
+ * - badges (HD, duración, vistas)
+ * - overview no se rellena con la duración (details lo hace)
+ * - genres si hay tags
+ */
 function toItem(v) {
-  // XVideos thumbs are landscape 16:9 — poster + backdrop for horizontal display
   const thumb = v.thumb || undefined;
-  return {
+  const badges = [];
+  if (v.hd) badges.push(v.hdLabel || "HD");
+  if (v.duration) badges.push(String(v.duration).slice(0, 12));
+  if (v.viewsLabel) badges.push(v.viewsLabel);
+
+  const item = {
     id: v.id,
     ref: v.id,
     title: v.title,
@@ -117,9 +144,13 @@ function toItem(v) {
     backdrop: thumb,
     quality: v.hd ? v.hdLabel || "HD" : undefined,
     runtimeMinutes: v.durationMin,
-    overview: v.duration || undefined,
     adult: true,
   };
+  if (badges.length) item.badges = badges.slice(0, 3);
+  if (v.tags && v.tags.length) item.genres = v.tags.slice(0, 6);
+  // overview ligero solo si hay texto de descripción corto; si no, details lo completa
+  if (v.overview && v.overview.length > 8) item.overview = v.overview.slice(0, 400);
+  return item;
 }
 
 /** Prefer a 16:9 landscape thumbnail URL from a card block. */
@@ -143,6 +174,33 @@ function pickLandscapeThumb(block) {
   };
   candidates.sort((a, b) => score(b) - score(a));
   return candidates[0] || undefined;
+}
+
+function parseViewsFromBlock(block) {
+  // "1.2M Views", "345K views", "12 345 views"
+  const m =
+    /([\d.,]+)\s*([KkMm])?\s*(?:views?|visitas)/i.exec(block) ||
+    /class="[^"]*metadata[^"]*"[^>]*>[\s\S]*?([\d.,]+)\s*([KkMm])?/i.exec(block);
+  if (!m) return { views: undefined, viewsLabel: undefined };
+  let n = parseFloat(String(m[1]).replace(/,/g, "").replace(/\s/g, ""));
+  if (isNaN(n)) return { views: undefined, viewsLabel: undefined };
+  const unit = (m[2] || "").toUpperCase();
+  if (unit === "K") n *= 1e3;
+  if (unit === "M") n *= 1e6;
+  return { views: n, viewsLabel: formatViews(n) };
+}
+
+function parseTagsFromBlock(block) {
+  const tags = [];
+  const re = /href="\/(?:tags|c)\/([^"/?#]+)"[^>]*>([^<]{2,40})</gi;
+  let m;
+  while ((m = re.exec(block)) && tags.length < 8) {
+    const label = cleanText(m[2] || m[1].replace(/-/g, " "));
+    if (label && label.length > 1 && !/^(hd|video|more|ver)$/i.test(label)) {
+      if (!tags.includes(label)) tags.push(label);
+    }
+  }
+  return tags;
 }
 
 function parseVideoCards(html) {
@@ -215,6 +273,9 @@ function parseVideoCards(html) {
     let hdLabel = hdMark ? cleanText(hdMark[1]) || "HD" : hd ? "HD" : undefined;
     if (/1080|4k/i.test(block)) hdLabel = hdLabel || "1080p";
 
+    const { views, viewsLabel } = parseViewsFromBlock(block);
+    const tags = parseTagsFromBlock(block);
+
     seen.add(id);
     items.push({
       id,
@@ -224,6 +285,9 @@ function parseVideoCards(html) {
       durationMin,
       hd,
       hdLabel,
+      views,
+      viewsLabel,
+      tags: tags.length ? tags : undefined,
     });
   }
 
@@ -238,6 +302,7 @@ function parseVideoCards(html) {
       if (!title || title.length < 2) continue;
       seen.add(id);
       const around = html.slice(Math.max(0, lm.index - 800), lm.index + 200);
+      const { views, viewsLabel } = parseViewsFromBlock(around);
       items.push({
         id,
         title: title.slice(0, 200),
@@ -246,6 +311,8 @@ function parseVideoCards(html) {
         durationMin: undefined,
         hd: /video-hd-mark/i.test(around),
         hdLabel: undefined,
+        views,
+        viewsLabel,
       });
     }
   }
@@ -318,7 +385,8 @@ function extractStreams(html) {
 
 function expirySeconds(url) {
   if (!url) return undefined;
-  const m = /[?&,]secure=[^,&]+,(\d{9,12})/.exec(url) || /[?&]e=(\d{9,12})/.exec(url);
+  const m =
+    /[?&,]secure=[^,&]+,(\d{9,12})/.exec(url) || /[?&]e=(\d{9,12})/.exec(url);
   if (!m) return undefined;
   const exp = Number(m[1]);
   if (!exp) return undefined;
@@ -332,7 +400,6 @@ function expirySeconds(url) {
 
 // ---- account / login ------------------------------------------------------
 
-
 function hasCredentials() {
   const email = String(kino.config.get("email") || "").trim();
   const password = String(kino.config.get("password") || "");
@@ -343,12 +410,17 @@ function hasCredentials() {
 function pageLooksLoggedIn(html) {
   if (!html) return false;
   if (/id="signin-form"/i.test(html) && /signin-form\[password\]/i.test(html)) {
-    // login form present — not logged in (unless both)
-    if (!/sign.?out|log.?out|cerrar sesión|my account|mi cuenta|account\/logout/i.test(html)) {
+    if (
+      !/sign.?out|log.?out|cerrar sesión|my account|mi cuenta|account\/logout/i.test(
+        html
+      )
+    ) {
       return false;
     }
   }
-  return /account\/logout|sign.?out|log.?out|data-user-id|my-favourites|\/favorite\//i.test(html);
+  return /account\/logout|sign.?out|log.?out|data-user-id|my-favourites|\/favorite\//i.test(
+    html
+  );
 }
 
 async function isLoggedIn() {
@@ -369,17 +441,16 @@ async function doLogin() {
     return { ok: false, message: "Escribe correo y contraseña" };
   }
 
-  // Load login page for CSRF
   let loginHtml;
   try {
     const r = await fetchPage("/account");
-    if (!r.ok) return { ok: false, message: "No se pudo abrir la página de cuenta" };
+    if (!r.ok)
+      return { ok: false, message: "No se pudo abrir la página de cuenta" };
     loginHtml = r.text();
   } catch (e) {
     return { ok: false, message: "Error de red al abrir cuenta" };
   }
 
-  // Already logged in
   if (pageLooksLoggedIn(loginHtml) && !/id="signin-form"/i.test(loginHtml)) {
     return { ok: true, message: "Ya había sesión iniciada" };
   }
@@ -417,17 +488,20 @@ async function doLogin() {
       timeoutMs: 20000,
     });
     const body = r.text();
-    // Success: redirect away from pure login form, or page shows account UI
-    if (pageLooksLoggedIn(body) || (r.ok && !/signin-form\[password\]/i.test(body))) {
-      // Double-check with a fresh /account
+    if (
+      pageLooksLoggedIn(body) ||
+      (r.ok && !/signin-form\[password\]/i.test(body))
+    ) {
       if (await isLoggedIn()) {
         return { ok: true, message: "Sesión iniciada" };
       }
     }
-    if (/invalid|incorrect|wrong password|error/i.test(body) && /signin-form/i.test(body)) {
+    if (
+      /invalid|incorrect|wrong password|error/i.test(body) &&
+      /signin-form/i.test(body)
+    ) {
       return { ok: false, message: "Usuario o contraseña incorrectos" };
     }
-    // One more check
     if (await isLoggedIn()) return { ok: true, message: "Sesión iniciada" };
     return { ok: false, message: "No se pudo iniciar sesión" };
   } catch (e) {
@@ -467,10 +541,10 @@ async function fetchAccountLists() {
       const r = await fetchPage(path);
       if (!r.ok) continue;
       const html = r.text();
-      if (!pageLooksLoggedIn(html) && /signin-form\[password\]/i.test(html)) continue;
+      if (!pageLooksLoggedIn(html) && /signin-form\[password\]/i.test(html))
+        continue;
       const cards = parseVideoCards(html);
       if (!cards.length) continue;
-      // Derive a row title from path
       let title = "Favoritos";
       if (/playlist/i.test(path)) title = "Playlists";
       else if (/favorite|favour/i.test(path)) title = "Favoritos";
@@ -493,7 +567,6 @@ async function fetchAccountLists() {
     }
   }
 
-  // Also try profile favorites if we can find a profile link
   try {
     const r = await fetchPage("/account");
     if (r.ok) {
@@ -506,7 +579,9 @@ async function fetchAccountLists() {
         const path = prof[1];
         const r2 = await fetchPage(path);
         if (r2.ok) {
-          const cards = parseVideoCards(r2.text()).filter((c) => !seenIds.has(c.id));
+          const cards = parseVideoCards(r2.text()).filter(
+            (c) => !seenIds.has(c.id)
+          );
           if (cards.length) {
             out.push({
               id: "acc-profile-fav",
@@ -525,13 +600,17 @@ async function fetchAccountLists() {
   return out;
 }
 
-// Settings UI hooks (apiVersion 6)
+// Settings UI hooks
 export async function settingsStatus() {
   const email = String(kino.config.get("email") || "").trim();
   if (!email) return { status: "Sin cuenta configurada" };
   try {
     const ok = await isLoggedIn();
-    return { status: ok ? "Sesión activa (" + email + ")" : "Sin sesión — pulsa Iniciar sesión" };
+    return {
+      status: ok
+        ? "Sesión activa (" + email + ")"
+        : "Sin sesión — pulsa Iniciar sesión",
+    };
   } catch {
     return { status: "No se pudo comprobar la sesión" };
   }
@@ -547,8 +626,6 @@ export async function action(key) {
   }
   return null;
 }
-
-
 
 // ---- search ---------------------------------------------------------------
 
@@ -594,7 +671,6 @@ export async function search(query) {
     return bScore - aScore;
   });
 
-  // maxSearchItems = 100
   const items = cards.slice(0, 100).map(toItem);
   const next = cards.length >= 20 ? String(page + 1) : undefined;
   return next ? { items, next } : items;
@@ -604,14 +680,9 @@ export async function search(query) {
 
 export async function home() {
   const rows = [];
-  // maxHomeRows = 20, maxRowItems = 60
   const ROW_MAX = 60;
-  // Videos already shown in an earlier row (avoid repeated titles across Home)
   const seenIds = new Set();
 
-  // Category IDs verified 2026-10 against xvideos.com homepage.
-  // /c/Japanese-27 is Interracial (wrong); Japanese is /tags/japanese only.
-  // Amateur-13 / Teen-15 / Anal-25 were outdated → Amateur-65 / Teen-13 / Anal-12.
   const sections = [
     { id: "fresh", title: "Recientes", path: "/" },
     { id: "best", title: "Mejor valorados", path: "/best" },
@@ -674,7 +745,6 @@ export async function home() {
       if (!r.ok) continue;
       let cards = parseVideoCards(r.text());
       if (!cards.length) continue;
-      // Drop videos already used in earlier rows
       cards = cards.filter(function (c) {
         if (!c.id || seenIds.has(c.id)) return false;
         return true;
@@ -699,7 +769,6 @@ export async function home() {
 // ---- browse ---------------------------------------------------------------
 
 export async function browse(ref, cursor) {
-  // maxBrowseItems = 100
   const page = cursor ? Math.max(0, Number(cursor) || 0) : 0;
   let path = "/" + String(ref || "fresh").replace(/^\/+/, "");
   if (path === "/fresh" || path === "/") path = "/";
@@ -710,7 +779,8 @@ export async function browse(ref, cursor) {
       path.startsWith("/tags/") ||
       path.startsWith("/best")
     ) {
-      if (!/\/\d+$/.test(path)) path = path.replace(/\/$/, "") + "/" + (page + 1);
+      if (!/\/\d+$/.test(path))
+        path = path.replace(/\/$/, "") + "/" + (page + 1);
       else path = path.replace(/\/\d+$/, "/" + (page + 1));
     } else {
       path += (path.includes("?") ? "&" : "?") + "p=" + page;
@@ -731,6 +801,161 @@ export async function browse(ref, cursor) {
   const items = cards.slice(0, 100).map(toItem);
   const next = cards.length >= 20 ? String(page + 1) : undefined;
   return { items, next };
+}
+
+// ---- details (ficha de contenido) ----------------------------------------
+/**
+ * Enriquecer la pantalla de contenido: overview, géneros (tags),
+ * duración, backdrop de mejor calidad y año si aparece.
+ * Kino lo llama al abrir la ficha (apiVersion 8+).
+ */
+export async function details(ref) {
+  const id = extractId(ref);
+  if (!id) return null;
+
+  const candidates = [
+    BASE + "/video." + id + "/x",
+    BASE + "/video." + id + "/watch",
+    BASE + "/video." + id + "/" + id,
+    BASE + "/video" + id + "/",
+  ];
+
+  let html = null;
+  for (const url of candidates) {
+    try {
+      const r = await kino.fetch(url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+          Accept: "text/html",
+          Referer: BASE + "/",
+        },
+        cookies: true,
+        timeoutMs: 12000,
+      });
+      if (!r.ok) continue;
+      const body = r.text();
+      if (
+        /not found|página no encontrada|video not found/i.test(body) &&
+        !/setVideoHLS|setVideoUrlHigh|video-title/i.test(body)
+      ) {
+        continue;
+      }
+      html = body;
+      break;
+    } catch (e) {
+      log("details fetch", url, e.message || e);
+    }
+  }
+
+  if (!html) return null;
+
+  // Título (por si Kino quiere refrescarlo)
+  let title;
+  const titleM =
+    /<h2[^>]*class="[^"]*page-title[^"]*"[^>]*>([\s\S]*?)<\/h2>/i.exec(html) ||
+    /<title>([^<]+)</i.exec(html);
+  if (titleM) {
+    title = normalizeTitle(
+      titleM[1]
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s*-\s*XVideos\.com.*/i, "")
+        .trim()
+    );
+  }
+
+  // Descripción / overview
+  let overview;
+  const descM =
+    /id="video-description"[^>]*>([\s\S]*?)<\/(?:div|p|span)/i.exec(html) ||
+    /class="[^"]*video-description[^"]*"[^>]*>([\s\S]*?)<\/(?:div|p)/i.exec(
+      html
+    ) ||
+    /property="og:description"\s+content="([^"]+)"/i.exec(html) ||
+    /name="description"\s+content="([^"]+)"/i.exec(html);
+  if (descM) {
+    overview = cleanText(descM[1].replace(/<[^>]+>/g, " ")).slice(0, 600);
+    if (overview.length < 12) overview = undefined;
+  }
+
+  // Tags → genres
+  const genres = [];
+  const tagRe =
+    /href="\/(?:tags|c)\/([^"/?#]+)"[^>]*(?:class="[^"]*tag[^"]*")?[^>]*>([^<]{2,40})</gi;
+  let tm;
+  while ((tm = tagRe.exec(html)) && genres.length < 10) {
+    const label = cleanText(tm[2] || tm[1].replace(/[-_]/g, " "));
+    if (
+      label &&
+      label.length > 1 &&
+      !/^(hd|video|more|ver|xvideos)$/i.test(label) &&
+      !genres.includes(label)
+    ) {
+      genres.push(label);
+    }
+  }
+
+  // Duración
+  let runtimeMinutes;
+  const durM =
+    /class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(html) ||
+    /Duration[:\s]*([0-9:hmin\s]+)/i.exec(html);
+  if (durM) runtimeMinutes = parseDuration(durM[1]);
+
+  // Vistas (opcional, no hay campo views en SeriesInfo; se puede meter en overview)
+  const viewsM =
+    /([\d.,]+)\s*([KkMm])?\s*(?:Views?|visitas)/i.exec(html) ||
+    /id="v-views"[^>]*>[\s\S]*?([\d.,]+)/i.exec(html);
+  let viewsLabel;
+  if (viewsM) {
+    let n = parseFloat(String(viewsM[1]).replace(/,/g, ""));
+    const unit = (viewsM[2] || "").toUpperCase();
+    if (unit === "K") n *= 1e3;
+    if (unit === "M") n *= 1e6;
+    viewsLabel = formatViews(n);
+  }
+
+  // Año / fecha de subida
+  let year;
+  const dateM =
+    /(?:upload|publicado|added)[^<]{0,40}?(\d{4})/i.exec(html) ||
+    /(\d{1,2})\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4})/i.exec(
+      html
+    );
+  if (dateM) {
+    year = String(dateM[2] || dateM[1]);
+    if (year.length !== 4) year = undefined;
+  }
+
+  // Backdrop / poster de mejor calidad
+  let backdrop =
+    pickLandscapeThumb(html.slice(0, 12000)) ||
+    (() => {
+      const og = /property="og:image"\s+content="([^"]+)"/i.exec(html);
+      return og ? og[1] : undefined;
+    })();
+
+  // Si no hay overview útil, construir uno corto con duración + vistas + tags
+  if (!overview) {
+    const bits = [];
+    if (runtimeMinutes) bits.push(runtimeMinutes + " min");
+    if (viewsLabel) bits.push(viewsLabel + " vistas");
+    if (genres.length) bits.push(genres.slice(0, 4).join(" · "));
+    if (bits.length) overview = bits.join(" · ");
+  } else if (viewsLabel && !/vistas|views/i.test(overview)) {
+    overview = overview + " · " + viewsLabel + " vistas";
+  }
+
+  const out = {};
+  if (overview) out.overview = overview;
+  if (genres.length) out.genres = genres.slice(0, 8);
+  if (runtimeMinutes) out.runtimeMinutes = runtimeMinutes;
+  if (year) out.year = year;
+  if (backdrop) out.backdrop = backdrop;
+  // title solo si lo obtuvimos limpio
+  if (title && title.length > 2) out.title = title;
+
+  return Object.keys(out).length ? out : null;
 }
 
 // ---- resolve --------------------------------------------------------------

@@ -1,10 +1,10 @@
 {
   "id": "xvideos",
   "name": "XVideos",
-  "version": "1.6.1",
-  "apiVersion": 6,
+  "version": "1.7.0",
+  "apiVersion": 8,
   "entry": "plugin.js",
-  "description": "Videos adultos de xvideos.com. Extenso catalogo y busquedas. Solo +18.",
+  "description": "Videos adultos de xvideos.com. Extenso catálogo, búsquedas y ficha enriquecida (tags, duración, HD). Solo +18.",
   "author": "Hotaru Yume",
   "creator": "hotaruyume",
   "homepage": "https://www.xvideos.com/",
