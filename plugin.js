@@ -1,7 +1,7 @@
-// Kino plugin: XVideos — v1.7.0
-// Mejoras visuales ficha: badges, details(), overview/tags, thumbs 16:9.
-// Home reordenado, filas hasta 60, browse 100, títulos limpios.
-// Cuenta opcional para favoritos / playlists.
+// Kino plugin: XVideos — v1.8.0
+// Pantalla Explorar (móvil 2 columnas): Inicio, Categorías, Historial, Cuenta.
+// Ficha enriquecida (details), badges, thumbs 16:9. Cuenta opcional.
+
 
 const BASE = "https://www.xvideos.com";
 
@@ -1050,6 +1050,13 @@ export async function resolve(ref) {
   if (isHls && mp4Url) addAlt(mp4Url, "MP4");
   if (streams.low && streams.low !== streamUrl) addAlt(streams.low, "Baja");
 
+  // Historial local de la pantalla Explorar (no bloquea si falla)
+  try {
+    pushHistoryFromHtml(id, html);
+  } catch (e) {
+    log("history", e.message || e);
+  }
+
   return {
     url: streamUrl,
     mime: isHls ? "application/x-mpegURL" : "video/mp4",
@@ -1059,3 +1066,662 @@ export async function resolve(ref) {
     alternatives: alternatives.length ? alternatives : undefined,
   };
 }
+
+// ---- historial local (pantalla Explorar) ---------------------------------
+
+const HISTORY_KEY = "xv_history_v1";
+const HISTORY_MAX = 40;
+
+function pushHistoryFromHtml(id, html) {
+  if (!id || !html || typeof kino.storage === "undefined") return;
+  let title = "";
+  const titleM =
+    /<h2[^>]*class="[^"]*page-title[^"]*"[^>]*>([\s\S]*?)<\/h2>/i.exec(html) ||
+    /<title>([^<]+)</i.exec(html);
+  if (titleM) {
+    title = normalizeTitle(
+      titleM[1]
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s*-\s*XVideos\.com.*/i, "")
+        .trim()
+    );
+  }
+  if (!title || title.length < 2) title = "Video " + id;
+
+  let thumb =
+    pickLandscapeThumb(html.slice(0, 12000)) ||
+    (() => {
+      const og = /property="og:image"\s+content="([^"]+)"/i.exec(html);
+      return og ? og[1] : undefined;
+    })();
+
+  let durationMin;
+  const durM =
+    /class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(html) ||
+    /Duration[:\s]*([0-9:hmin\s]+)/i.exec(html);
+  if (durM) durationMin = parseDuration(durM[1]);
+
+  const entry = {
+    id,
+    ref: id,
+    title: title.slice(0, 180),
+    kind: "movie",
+    poster: thumb,
+    backdrop: thumb,
+    runtimeMinutes: durationMin,
+    adult: true,
+    at: Date.now(),
+  };
+
+  let list = [];
+  try {
+    const raw = kino.storage.get(HISTORY_KEY);
+    if (Array.isArray(raw)) list = raw;
+    else if (typeof raw === "string") list = JSON.parse(raw) || [];
+  } catch (_) {
+    list = [];
+  }
+  list = list.filter((x) => x && x.id !== id);
+  list.unshift(entry);
+  if (list.length > HISTORY_MAX) list = list.slice(0, HISTORY_MAX);
+  try {
+    kino.storage.set(HISTORY_KEY, list);
+  } catch (e) {
+    log("history set", e.message || e);
+  }
+}
+
+function loadHistory() {
+  try {
+    if (typeof kino.storage === "undefined") return [];
+    const raw = kino.storage.get(HISTORY_KEY);
+    let list = [];
+    if (Array.isArray(raw)) list = raw;
+    else if (typeof raw === "string") list = JSON.parse(raw) || [];
+    return list
+      .filter((x) => x && x.id && x.title)
+      .map((x) => ({
+        id: x.id,
+        ref: x.ref || x.id,
+        title: x.title,
+        kind: "movie",
+        poster: x.poster,
+        backdrop: x.backdrop || x.poster,
+        runtimeMinutes: x.runtimeMinutes,
+        adult: true,
+      }));
+  } catch (e) {
+    log("loadHistory", e.message || e);
+    return [];
+  }
+}
+
+function clearHistory() {
+  try {
+    if (typeof kino.storage !== "undefined") kino.storage.set(HISTORY_KEY, []);
+  } catch (e) {
+    log("clearHistory", e.message || e);
+  }
+}
+
+// ---- pantalla Explorar (apiVersion 14 / enhancements) --------------------
+
+const SCREEN_SECTIONS = [
+  { id: "fresh", title: "Recientes", titleEn: "Recent", path: "/" },
+  { id: "best", title: "Mejor valorados", titleEn: "Best", path: "/best" },
+  { id: "latina", title: "Latina", titleEn: "Latina", path: "/c/Latina-16" },
+  { id: "asian", title: "Asian", titleEn: "Asian", path: "/c/Asian_Woman-32" },
+  { id: "japanese", title: "Japanese", titleEn: "Japanese", path: "/tags/japanese" },
+  { id: "milf", title: "MILF", titleEn: "MILF", path: "/c/Milf-19" },
+  { id: "amateur", title: "Amateur", titleEn: "Amateur", path: "/c/Amateur-65" },
+  { id: "teen", title: "Teen", titleEn: "Teen", path: "/c/Teen-13" },
+  { id: "big-tits", title: "Big Tits", titleEn: "Big Tits", path: "/c/Big_Tits-23" },
+  { id: "big-ass", title: "Big Ass", titleEn: "Big Ass", path: "/c/Big_Ass-24" },
+  { id: "lesbian", title: "Lesbian", titleEn: "Lesbian", path: "/c/Lesbian-26" },
+  { id: "hentai", title: "Hentai", titleEn: "Hentai", path: "/tags/hentai" },
+  { id: "cosplay", title: "Cosplay", titleEn: "Cosplay", path: "/tags/cosplay" },
+  { id: "pov", title: "POV", titleEn: "POV", path: "/tags/pov" },
+  { id: "creampie", title: "Creampie", titleEn: "Creampie", path: "/c/Creampie-40" },
+];
+
+const CATEGORY_CHIPS = SCREEN_SECTIONS.filter((s) => s.id !== "fresh" && s.id !== "best");
+
+async function fetchSectionItems(path, limit) {
+  const lim = limit || 24;
+  try {
+    const r = await fetchPage(path);
+    if (!r.ok) return [];
+    return parseVideoCards(r.text()).slice(0, lim).map(toItem);
+  } catch (e) {
+    log("fetchSection", path, e.message || e);
+    return [];
+  }
+}
+
+function navBar(nav) {
+  return {
+    type: "NavigationBar",
+    value: nav || "home",
+    onChanged: "nav",
+    items: [
+      { key: "home", icon: "home", label: "Inicio", labelEn: "Home" },
+      { key: "cats", icon: "grid", label: "Categorías", labelEn: "Categories" },
+      { key: "history", icon: "list", label: "Historial", labelEn: "History" },
+      { key: "me", icon: "person", label: "Cuenta", labelEn: "Account" },
+    ],
+  };
+}
+
+function screenAppBar(title, titleEn, actions) {
+  return {
+    type: "AppBar",
+    mergeWithKinoBar: true,
+    dense: true,
+    title: title || "XVideos",
+    titleEn: titleEn || "XVideos",
+    leading: {
+      type: "IconButton",
+      icon: "close",
+      labelText: "Cerrar",
+      labelTextEn: "Close",
+      onPressed: { close: true },
+    },
+    actions: actions || [
+      {
+        type: "IconButton",
+        icon: "search",
+        labelText: "Buscar",
+        labelTextEn: "Search",
+        onPressed: { search: {} },
+      },
+    ],
+  };
+}
+
+function buildHomeBody(state) {
+  const children = [];
+  if (state.loadingHome) {
+    children.push({
+      type: "Column",
+      padding: 16,
+      gap: 12,
+      children: [
+        { type: "Skeleton", height: 24, width: 160 },
+        { type: "Skeleton", height: 120 },
+        { type: "Skeleton", height: 24, width: 140 },
+        { type: "Skeleton", height: 120 },
+      ],
+    });
+    return {
+      type: "SingleChildScrollView",
+      key: "homeBody",
+      children: [{ type: "Column", padding: 12, gap: 16, children }],
+    };
+  }
+
+  const rails = [];
+  const addRail = (title, titleEn, items, ref) => {
+    if (!items || !items.length) return;
+    rails.push({
+      type: "titleRail",
+      title,
+      titleEn,
+      size: "medium",
+      items: items.slice(0, 40),
+      ref: ref || undefined,
+    });
+  };
+
+  addRail("Recientes", "Recent", state.fresh, "fresh");
+  addRail("Mejor valorados", "Best rated", state.best, "best");
+  if (state.loggedIn && state.favorites && state.favorites.length) {
+    addRail("Tus favoritos", "Your favorites", state.favorites, state.favRef);
+  }
+  addRail("Latina", "Latina", state.latina, "c/Latina-16");
+  addRail("Asian", "Asian", state.asian, "c/Asian_Woman-32");
+  addRail("Japanese", "Japanese", state.japanese, "tags/japanese");
+  addRail("Amateur", "Amateur", state.amateur, "c/Amateur-65");
+
+  // Dos columnas en pantallas anchas: filas de 2 rails lado a lado
+  const layoutChildren = [];
+  for (let i = 0; i < rails.length; i += 2) {
+    const left = rails[i];
+    const right = rails[i + 1];
+    if (right) {
+      layoutChildren.push({
+        type: "Row",
+        gap: 12,
+        stackOnNarrow: true,
+        crossAxisAlignment: "start",
+        children: [
+          { type: "Column", flex: 1, children: [left] },
+          { type: "Column", flex: 1, children: [right] },
+        ],
+      });
+    } else {
+      layoutChildren.push(left);
+    }
+  }
+
+  if (!layoutChildren.length) {
+    layoutChildren.push({
+      type: "emptyState",
+      title: "Sin vídeos",
+      titleEn: "No videos",
+      text: "Tira hacia abajo o pulsa actualizar",
+      textEn: "Pull or tap refresh",
+      icon: "play",
+    });
+  }
+
+  return {
+    type: "SingleChildScrollView",
+    key: "homeBody",
+    children: [
+      {
+        type: "Column",
+        padding: { compact: 8, medium: 12, expanded: 16 },
+        gap: 16,
+        children: layoutChildren,
+      },
+    ],
+  };
+}
+
+function buildCatsBody(state) {
+  const selected =
+    (state.inputs && state.inputs.catChip) ||
+    state.catId ||
+    CATEGORY_CHIPS[0].id;
+  const chips = {
+    type: "Chips",
+    key: "catChip",
+    value: selected,
+    onChanged: "pickCat",
+    options: CATEGORY_CHIPS.map((c) => ({
+      value: c.id,
+      label: c.title,
+      labelEn: c.titleEn || c.title,
+    })),
+  };
+
+  const items = state.catItems || [];
+  const pathRef = (CATEGORY_CHIPS.find((c) => c.id === selected) || {}).path;
+  const grid =
+    state.loadingCat
+      ? {
+          type: "Column",
+          padding: 16,
+          gap: 8,
+          children: [
+            { type: "Skeleton", height: 100 },
+            { type: "Skeleton", height: 100 },
+            { type: "Skeleton", height: 100 },
+          ],
+        }
+      : items.length
+        ? {
+            type: "titleGrid",
+            key: "catGrid-" + selected,
+            columns: { compact: 2, medium: 3, expanded: 4 },
+            items: items.slice(0, 60),
+            ref: pathRef ? String(pathRef).replace(/^\//, "") : undefined,
+          }
+        : {
+            type: "emptyState",
+            title: "Elige una categoría",
+            titleEn: "Pick a category",
+            icon: "grid",
+          };
+
+  return {
+    type: "SingleChildScrollView",
+    key: "catsBody",
+    children: [
+      {
+        type: "Column",
+        padding: 12,
+        gap: 12,
+        children: [
+          { type: "Text", text: "Categorías", textEn: "Categories", style: "h3" },
+          chips,
+          grid,
+        ],
+      },
+    ],
+  };
+}
+
+function buildHistoryBody(state) {
+  const items = state.history || [];
+  const children = [];
+  if (items.length) {
+    children.push({
+      type: "Row",
+      mainAxisAlignment: "spaceBetween",
+      children: [
+        {
+          type: "Text",
+          text: "Vistos recientemente",
+          textEn: "Recently watched",
+          style: "h3",
+        },
+        {
+          type: "TextButton",
+          labelText: "Borrar",
+          labelTextEn: "Clear",
+          onPressed: "clearHistory",
+        },
+      ],
+    });
+    children.push({
+      type: "titleGrid",
+      key: "historyGrid",
+      columns: { compact: 2, medium: 3, expanded: 4 },
+      items: items.slice(0, 40),
+    });
+  } else {
+    children.push({
+      type: "emptyState",
+      title: "Sin historial",
+      titleEn: "No history",
+      text: "Los vídeos que reproduzcas aparecerán aquí",
+      textEn: "Videos you play will show up here",
+      icon: "list",
+    });
+  }
+  return {
+    type: "SingleChildScrollView",
+    key: "historyBody",
+    children: [{ type: "Column", padding: 12, gap: 12, children }],
+  };
+}
+
+function buildMeBody(state) {
+  const children = [];
+  const logged = state.loggedIn === true;
+  children.push({
+    type: "Card",
+    children: [
+      {
+        type: "Column",
+        padding: 16,
+        gap: 8,
+        children: [
+          {
+            type: "Text",
+            text: logged ? "Sesión iniciada" : "Sin sesión",
+            textEn: logged ? "Signed in" : "Not signed in",
+            style: "h3",
+          },
+          {
+            type: "Text",
+            text: logged
+              ? state.accountEmail || "Cuenta conectada"
+              : "Inicia sesión en Ajustes del plugin para ver favoritos y playlists",
+            textEn: logged
+              ? state.accountEmail || "Account linked"
+              : "Sign in from plugin Settings to see favorites and playlists",
+            color: "muted",
+          },
+          logged
+            ? {
+                type: "OutlinedButton",
+                labelText: "Cerrar sesión",
+                labelTextEn: "Sign out",
+                onPressed: "screenLogout",
+              }
+            : {
+                type: "ElevatedButton",
+                labelText: "Cerrar y abrir ajustes",
+                labelTextEn: "Close and open settings",
+                onPressed: { close: true },
+              },
+        ],
+      },
+    ],
+  });
+
+  if (logged) {
+    if (state.loadingFav) {
+      children.push({ type: "Skeleton", height: 120 });
+    } else if (state.favorites && state.favorites.length) {
+      children.push({
+        type: "titleRail",
+        title: "Favoritos",
+        titleEn: "Favorites",
+        size: "medium",
+        items: state.favorites.slice(0, 40),
+        ref: state.favRef,
+      });
+    } else {
+      children.push({
+        type: "emptyState",
+        title: "Sin favoritos",
+        titleEn: "No favorites",
+        text: "Marca vídeos en xvideos.com y aparecerán aquí",
+        textEn: "Star videos on xvideos.com and they will show here",
+        icon: "star",
+      });
+    }
+  }
+
+  children.push({
+    type: "Text",
+    text: "Busca desde la lupa del encabezado. El historial se guarda solo en este aparato.",
+    textEn: "Search from the header magnifier. History stays on this device only.",
+    color: "muted",
+    style: "caption",
+  });
+
+  return {
+    type: "SingleChildScrollView",
+    key: "meBody",
+    children: [{ type: "Column", padding: 12, gap: 16, children }],
+  };
+}
+
+export async function screen({ state, device, size, lang }) {
+  const nav = state.nav || "home";
+  let body;
+  if (nav === "cats") body = buildCatsBody(state);
+  else if (nav === "history") body = buildHistoryBody(state);
+  else if (nav === "me") body = buildMeBody(state);
+  else body = buildHomeBody(state);
+
+  const titleMap = {
+    home: ["Explorar", "Browse"],
+    cats: ["Categorías", "Categories"],
+    history: ["Historial", "History"],
+    me: ["Cuenta", "Account"],
+  };
+  const [t, tEn] = titleMap[nav] || titleMap.home;
+
+  const actions = [
+    {
+      type: "IconButton",
+      icon: "search",
+      labelText: "Buscar",
+      labelTextEn: "Search",
+      onPressed: { search: {} },
+    },
+  ];
+  if (nav === "home") {
+    actions.unshift({
+      type: "IconButton",
+      icon: "refresh",
+      labelText: "Actualizar",
+      labelTextEn: "Refresh",
+      onPressed: "refreshHome",
+    });
+  }
+
+  return {
+    type: "Scaffold",
+    appBar: screenAppBar(t, tEn, actions),
+    body,
+    bottomNavigationBar: navBar(nav),
+  };
+}
+
+export async function screenEvent({ name, arg, value, state, lang }) {
+  // Primera apertura: cargar Inicio
+  if (name === "open") {
+    const patch = {
+      nav: "home",
+      loadingHome: true,
+      history: loadHistory(),
+    };
+    // Responder ya con loading y luego rellenar (un solo ciclo: cargamos aquí)
+    const fresh = await fetchSectionItems("/", 30);
+    const best = await fetchSectionItems("/best", 24);
+    const latina = await fetchSectionItems("/c/Latina-16", 20);
+    const asian = await fetchSectionItems("/c/Asian_Woman-32", 20);
+    const japanese = await fetchSectionItems("/tags/japanese", 20);
+    const amateur = await fetchSectionItems("/c/Amateur-65", 20);
+
+    let loggedIn = false;
+    let favorites = [];
+    let favRef;
+    let accountEmail = String(kino.config.get("email") || "").trim();
+    if (hasCredentials()) {
+      try {
+        loggedIn = await isLoggedIn();
+        if (!loggedIn) {
+          const res = await doLogin();
+          loggedIn = res.ok;
+        }
+        if (loggedIn) {
+          const acc = await fetchAccountLists();
+          if (acc.length && acc[0].items) {
+            favorites = acc[0].items;
+            favRef = acc[0].ref;
+          }
+        }
+      } catch (e) {
+        log("screen open account", e.message || e);
+      }
+    }
+
+    return {
+      state: {
+        ...patch,
+        loadingHome: false,
+        fresh,
+        best,
+        latina,
+        asian,
+        japanese,
+        amateur,
+        loggedIn,
+        favorites,
+        favRef,
+        accountEmail,
+      },
+    };
+  }
+
+  if (name === "nav") {
+    const next = String(value || arg || "home");
+    const patch = { nav: next };
+    if (next === "history") {
+      patch.history = loadHistory();
+    }
+    if (next === "cats" && !state.catItems) {
+      const first = CATEGORY_CHIPS[0];
+      patch.catId = first.id;
+      patch.loadingCat = true;
+      // load after returning? load here
+      const items = await fetchSectionItems(first.path, 36);
+      patch.catItems = items;
+      patch.loadingCat = false;
+    }
+    if (next === "me") {
+      patch.accountEmail = String(kino.config.get("email") || "").trim();
+      if (hasCredentials()) {
+        try {
+          let logged = await isLoggedIn();
+          if (!logged) {
+            const res = await doLogin();
+            logged = res.ok;
+          }
+          patch.loggedIn = logged;
+          if (logged) {
+            patch.loadingFav = true;
+            const acc = await fetchAccountLists();
+            patch.loadingFav = false;
+            if (acc.length && acc[0].items) {
+              patch.favorites = acc[0].items;
+              patch.favRef = acc[0].ref;
+            } else {
+              patch.favorites = [];
+            }
+          }
+        } catch (e) {
+          log("me nav", e.message || e);
+          patch.loggedIn = false;
+        }
+      } else {
+        patch.loggedIn = false;
+      }
+    }
+    return { state: patch };
+  }
+
+  if (name === "refreshHome") {
+    const fresh = await fetchSectionItems("/", 30);
+    const best = await fetchSectionItems("/best", 24);
+    const latina = await fetchSectionItems("/c/Latina-16", 20);
+    const asian = await fetchSectionItems("/c/Asian_Woman-32", 20);
+    const japanese = await fetchSectionItems("/tags/japanese", 20);
+    const amateur = await fetchSectionItems("/c/Amateur-65", 20);
+    return {
+      state: {
+        fresh,
+        best,
+        latina,
+        asian,
+        japanese,
+        amateur,
+        loadingHome: false,
+      },
+      toast: lang === "en" ? "Updated" : "Actualizado",
+    };
+  }
+
+  if (name === "pickCat") {
+    const catId = String(value || arg || "");
+    const sec = CATEGORY_CHIPS.find((c) => c.id === catId) || CATEGORY_CHIPS[0];
+    const items = await fetchSectionItems(sec.path, 36);
+    return {
+      state: {
+        catId: sec.id,
+        catItems: items,
+        loadingCat: false,
+      },
+    };
+  }
+
+  if (name === "clearHistory") {
+    clearHistory();
+    return {
+      state: { history: [] },
+      toast: lang === "en" ? "History cleared" : "Historial borrado",
+    };
+  }
+
+  if (name === "screenLogout") {
+    await doLogout();
+    return {
+      state: {
+        loggedIn: false,
+        favorites: [],
+        favRef: undefined,
+      },
+      toast: lang === "en" ? "Signed out" : "Sesión cerrada",
+    };
+  }
+
+  return null;
+}
+
